@@ -153,6 +153,7 @@ if (!store.IsInitialized())
 }
 
 bool Authorized(HttpRequest request) => request.Headers["X-Edit-Pin"] == pin;
+decimal NormalizePrice(decimal? value) => value is >= 0 and <= 1_000_000_000m ? decimal.Round(value.Value, 2) : 0m;
 string SafeName(string name) => Regex.Replace(Path.GetFileName(name), @"[^\p{L}\p{Nd}._() -]", "_");
 void DeleteUpload(string storedName)
 {
@@ -344,6 +345,7 @@ app.Use(async (context, next) =>
     var isLoginApi = path.Equals("/api/session/login", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/api/session/logout", StringComparison.OrdinalIgnoreCase);
     var isPublicApi = path.Equals("/api/public/library", StringComparison.OrdinalIgnoreCase);
+    var isLocalBackupApi = path.Equals("/api/backup.zip", StringComparison.OrdinalIgnoreCase);
     var isPrivateStatic = path.Equals("/library.html", StringComparison.OrdinalIgnoreCase)
         || path.StartsWithSegments("/private-scripts")
         || path.Equals("/app.js", StringComparison.OrdinalIgnoreCase)
@@ -367,7 +369,7 @@ app.Use(async (context, next) =>
         || isPrivateStatic
         || path.Equals("/api/session/me", StringComparison.OrdinalIgnoreCase)
         || path.StartsWithSegments("/files")
-        || path.StartsWithSegments("/api") && !isLoginApi && !isPublicApi);
+        || path.StartsWithSegments("/api") && !isLoginApi && !isPublicApi && !isLocalBackupApi);
     var staticCookie = context.Request.Cookies["maf-session"];
     if ((isInternal || isPrivateStatic && path.StartsWithSegments("/private-scripts"))
         && (staticCookie is null || !sessions.TryGetValue(staticCookie, out var staticUser) || staticUser.ExpiresUtc <= DateTime.UtcNow))
@@ -623,6 +625,7 @@ app.MapPost("/api/items", (HttpRequest request, ItemInput input) =>
         Notes = (input.Notes ?? "").Trim(),
         Dimensions = (input.Dimensions ?? "").Trim(),
         SourcePath = (input.SourcePath ?? "").Trim(),
+        UnitPriceRubles = NormalizePrice(input.UnitPriceRubles),
     };
     store.AddItem(item);
     return Results.Ok(item);
@@ -643,6 +646,7 @@ app.MapPut("/api/items/{id}", (HttpRequest request, string id, ItemInput input) 
         Notes = (input.Notes ?? "").Trim(),
         Dimensions = (input.Dimensions ?? "").Trim(),
         SourcePath = (input.SourcePath ?? "").Trim(),
+        UnitPriceRubles = NormalizePrice(input.UnitPriceRubles),
     };
     if (!store.UpdateItem(item)) return Results.NotFound();
     return Results.Ok(store.GetItem(id) ?? item);
@@ -755,7 +759,8 @@ app.MapPost("/api/import-json", async (HttpRequest request, IFormFile file) =>
 }).DisableAntiforgery();
 app.MapGet("/api/backup.zip", async (HttpContext httpContext) =>
 {
-    if (!Authorized(httpContext.Request)) return Results.Unauthorized();
+    var remoteIp = httpContext.Connection.RemoteIpAddress;
+    if (remoteIp is null || !System.Net.IPAddress.IsLoopback(remoteIp)) return Results.NotFound();
 
     var snapshotPath = Path.Combine(dataRoot, $"library-backup-{Guid.NewGuid():N}.db");
     var archivePath = Path.Combine(dataRoot, $"library-backup-{Guid.NewGuid():N}.zip");

@@ -12,7 +12,6 @@
     const button = event.target.closest('[data-order-filter]');
     if (!button) return;
     activeOrder = button.dataset.orderFilter;
-    activeCategory = '';
     const search = document.querySelector('#search');
     if (search) search.value = '';
     render();

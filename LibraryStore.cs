@@ -73,6 +73,7 @@ sealed class LibraryStore
                 notes          TEXT NOT NULL DEFAULT '',
                 dimensions     TEXT NOT NULL DEFAULT '',
                 source_path    TEXT NOT NULL DEFAULT '',
+                unit_price     REAL NOT NULL DEFAULT 0,
                 sort_order     INTEGER NOT NULL
             );
 
@@ -90,7 +91,21 @@ sealed class LibraryStore
             CREATE INDEX IF NOT EXISTS ix_items_order ON items(order_id);
             CREATE INDEX IF NOT EXISTS ix_assets_item ON assets(item_id);
             """;
-        command.ExecuteNonQuery();
+            command.ExecuteNonQuery();
+        EnsureColumn(connection, "items", "unit_price", "REAL NOT NULL DEFAULT 0");
+    }
+
+    private static void EnsureColumn(SqliteConnection connection, string table, string column, string definition)
+    {
+        using var check = connection.CreateCommand();
+        check.CommandText = $"PRAGMA table_info({table});";
+        var found = false;
+        using (var reader = check.ExecuteReader())
+            while (reader.Read()) if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase)) found = true;
+        if (found) return;
+        using var alter = connection.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        alter.ExecuteNonQuery();
     }
 
     public bool IsEmpty()
@@ -306,7 +321,7 @@ sealed class LibraryStore
         using (var items = connection.CreateCommand())
         {
             items.CommandText = """
-                SELECT i.id, c.name, o.number, i.product_number, i.name, i.notes, i.dimensions, i.source_path
+                SELECT i.id, c.name, o.number, i.product_number, i.name, i.notes, i.dimensions, i.source_path, i.unit_price
                 FROM items i
                 JOIN categories c ON c.id = i.category_id
                 JOIN orders o ON o.id = i.order_id
@@ -325,6 +340,7 @@ sealed class LibraryStore
                     Notes = reader.GetString(5),
                     Dimensions = reader.GetString(6),
                     SourcePath = reader.GetString(7),
+                    UnitPriceRubles = reader.GetDecimal(8),
                 });
             }
         }
@@ -356,7 +372,7 @@ sealed class LibraryStore
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
-                SELECT i.id, c.name, o.number, i.product_number, i.name, i.notes, i.dimensions, i.source_path
+                SELECT i.id, c.name, o.number, i.product_number, i.name, i.notes, i.dimensions, i.source_path, i.unit_price
                 FROM items i
                 JOIN categories c ON c.id = i.category_id
                 JOIN orders o ON o.id = i.order_id
@@ -376,6 +392,7 @@ sealed class LibraryStore
                     Notes = reader.GetString(5),
                     Dimensions = reader.GetString(6),
                     SourcePath = reader.GetString(7),
+                    UnitPriceRubles = reader.GetDecimal(8),
                 };
             }
         }
@@ -434,8 +451,9 @@ sealed class LibraryStore
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            UPDATE items SET category_id = $category, order_id = $order, product_number = $product,
-                             name = $name, notes = $notes, dimensions = $dimensions, source_path = $source
+             UPDATE items SET category_id = $category, order_id = $order, product_number = $product,
+                              name = $name, notes = $notes, dimensions = $dimensions, source_path = $source,
+                              unit_price = $price
             WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$category", categoryId);
@@ -445,6 +463,7 @@ sealed class LibraryStore
         command.Parameters.AddWithValue("$notes", item.Notes ?? "");
         command.Parameters.AddWithValue("$dimensions", item.Dimensions ?? "");
         command.Parameters.AddWithValue("$source", item.SourcePath ?? "");
+        command.Parameters.AddWithValue("$price", item.UnitPriceRubles);
         command.Parameters.AddWithValue("$id", item.Id);
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -832,8 +851,8 @@ sealed class LibraryStore
         {
             command.Transaction = transaction;
             command.CommandText = """
-                INSERT INTO items (id, category_id, order_id, product_number, name, notes, dimensions, source_path, sort_order)
-                VALUES ($id, $category, $order, $product, $name, $notes, $dimensions, $source, $sort);
+                INSERT INTO items (id, category_id, order_id, product_number, name, notes, dimensions, source_path, unit_price, sort_order)
+                VALUES ($id, $category, $order, $product, $name, $notes, $dimensions, $source, $price, $sort);
                 """;
             command.Parameters.AddWithValue("$id", item.Id);
             command.Parameters.AddWithValue("$category", categoryId);
@@ -843,6 +862,7 @@ sealed class LibraryStore
             command.Parameters.AddWithValue("$notes", item.Notes ?? "");
             command.Parameters.AddWithValue("$dimensions", item.Dimensions ?? "");
             command.Parameters.AddWithValue("$source", item.SourcePath ?? "");
+            command.Parameters.AddWithValue("$price", item.UnitPriceRubles);
             command.Parameters.AddWithValue("$sort", sortOrder);
             command.ExecuteNonQuery();
         }

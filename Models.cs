@@ -5,7 +5,7 @@
 record PinRequest(string Pin);
 record LoginRequest(string Username, string Password);
 record CategoryRequest(string Category);
-record ItemInput(string Category, string OrderNumber, string ProductNumber, string Name, string Notes, string Dimensions, string SourcePath);
+record ItemInput(string Category, string OrderNumber, string ProductNumber, string Name, string Notes, string Dimensions, string SourcePath, decimal? UnitPriceRubles);
 record OrderInput(string Number, string Name);
 record OrderNumberInput(string Number);
 
@@ -32,6 +32,7 @@ class Item
     public string Notes { get; set; } = "";
     public string Dimensions { get; set; } = "";
     public string SourcePath { get; set; } = "";
+    public decimal UnitPriceRubles { get; set; }
     public List<Asset> Assets { get; set; } = new();
 
     // The full designation is computed, never stored: it cannot disagree with the

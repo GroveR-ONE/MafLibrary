@@ -15,10 +15,13 @@ try {
   $catalog=$public.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json
   if($catalog.items.Count -le 0){throw 'Public catalog contains no items.'}
   if($catalog.items[0].PSObject.Properties.Name -contains 'sourcePath'){throw 'Public API exposes sourcePath.'}
-  foreach($uri in @('/api/library','/api/auth','/api/session/me','/api/backup.zip','/api/import-json','/files/not-a-real-file.png','/private-scripts/app.js','/app.js','/orders.js','/categories.js','/order-filter.js')){
+  foreach($uri in @('/api/library','/api/auth','/api/session/me','/api/import-json','/files/not-a-real-file.png','/private-scripts/app.js','/app.js','/orders.js','/categories.js','/order-filter.js')){
     $r=Get-Response $uri
     if($r.StatusCode -ne [Net.HttpStatusCode]::Unauthorized){throw "Anonymous access was not denied for $uri (HTTP $([int]$r.StatusCode))."}
   }
+  $localBackup=Get-Response '/api/backup.zip'
+  if($localBackup.StatusCode -ne 200){throw "Loopback backup endpoint returned HTTP $([int]$localBackup.StatusCode) without credentials."}
+  if($localBackup.Content.Headers.ContentLength -and $localBackup.Content.Headers.ContentLength -lt 1024){throw 'Loopback backup archive is unexpectedly small.'}
   $private=Get-Response '/library'
   if($private.StatusCode -ne [Net.HttpStatusCode]::Found -or $private.Headers.Location -ne '/login.html'){throw 'Private library does not redirect anonymous users to login.'}
   $orders=Get-Response '/public.js';$ordersText=$orders.Content.ReadAsStringAsync().GetAwaiter().GetResult()

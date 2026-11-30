@@ -1,6 +1,9 @@
 param(
   [string]$Destination = '',
+  # Accepted for backwards compatibility with previously installed scheduled tasks.
+  # The local loopback backup endpoint does not use account credentials or a PIN.
   [string]$PinFile = '',
+  [string]$CredentialFile = '',
   [int]$Port = 5080,
   [int]$RetentionDays = 30
 )
@@ -15,21 +18,6 @@ $workRoot = if ($backupRoot.StartsWith($root,[StringComparison]::OrdinalIgnoreCa
 $work = Join-Path $workRoot ".MafLibrary-backup-$([guid]::NewGuid().ToString('N'))"
 $zipPath = Join-Path $work 'server-backup.zip'
 $validationData = Join-Path $work 'verify-data'
-
-function Get-BackupPin {
-  if ($env:MAF_ADMIN_PIN) { return $env:MAF_ADMIN_PIN }
-  if ($PinFile) {
-    if (-not (Test-Path -LiteralPath $PinFile)) { throw "Protected PIN file not found: $PinFile" }
-    $secure = ConvertTo-SecureString -String ([IO.File]::ReadAllText($PinFile))
-    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-  }
-  $secure = Read-Host 'Library edit PIN' -AsSecureString
-  $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-  try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-  finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-}
 
 function Get-ZipHashes([string]$Path) {
   Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -51,8 +39,7 @@ function Get-ZipHashes([string]$Path) {
 try {
   New-Item -ItemType Directory -Force -Path $work,$backupRoot | Out-Null
   $uri = "http://127.0.0.1:$Port/api/backup.zip"
-  $pin = Get-BackupPin
-  Invoke-WebRequest -Uri $uri -Headers @{ 'X-Edit-Pin' = $pin } -OutFile $zipPath -TimeoutSec 1800 -UseBasicParsing
+  Invoke-WebRequest -Uri $uri -OutFile $zipPath -TimeoutSec 1800 -UseBasicParsing
   if ((Get-Item -LiteralPath $zipPath).Length -lt 1024) { throw 'Backup archive is unexpectedly small.' }
 
   $hashes = Get-ZipHashes $zipPath
