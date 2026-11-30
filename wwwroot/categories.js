@@ -1,3 +1,4 @@
+// Loaded after app.js; category actions use its modal, escaping, API and refresh helpers.
 (function(){
   const rows=()=> (window.__categories||[]).map(category=>`<div class="order-row"><input class="category-name-edit" data-category-name="${esc(category)}" value="${esc(category)}"><button class="button" data-save-category="${esc(category)}">Сохранить</button><button class="button danger" data-delete-category="${esc(category)}">Удалить</button></div>`).join('');
   window.categorySettings=function(){

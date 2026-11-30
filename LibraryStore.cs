@@ -14,6 +14,8 @@ enum StoreResult { Ok, NotFound, Conflict }
 
 sealed class LibraryStore
 {
+    #region Connection and schema
+
     private readonly string connectionString;
 
     public LibraryStore(string databasePath)
@@ -107,6 +109,10 @@ sealed class LibraryStore
         alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
         alter.ExecuteNonQuery();
     }
+
+    #endregion
+
+    #region Initialization, backup and import
 
     public bool IsEmpty()
     {
@@ -221,10 +227,21 @@ sealed class LibraryStore
         transaction.Commit();
     }
 
+    public HashSet<string> GetItemIds()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id FROM items;";
+        using var reader = command.ExecuteReader();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read()) ids.Add(reader.GetString(0));
+        return ids;
+    }
+
     // Merges a JSON export into the existing catalog. Duplicates are matched by
     // category + order number + product number + name, case-insensitively, exactly
     // like the JSON version did. The whole merge is one transaction.
-    public (int Added, int Skipped) MergeImport(LibraryData imported, string uploadsRoot)
+    public (int Added, int Skipped) MergeImport(LibraryData imported, string uploadsRoot, bool matchById = false)
     {
         var categories = imported.Categories ?? new List<string>();
         var orders = imported.Orders ?? new List<OrderReference>();
@@ -237,7 +254,7 @@ sealed class LibraryStore
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
-            command.CommandText = """
+            command.CommandText = matchById ? "SELECT id FROM items;" : """
                 SELECT c.name, o.number, i.product_number, i.name
                 FROM items i
                 JOIN categories c ON c.id = i.category_id
@@ -245,7 +262,7 @@ sealed class LibraryStore
                 """;
             using var reader = command.ExecuteReader();
             while (reader.Read())
-                existing.Add(DuplicateKey(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+                existing.Add(matchById ? reader.GetString(0) : DuplicateKey(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
         }
 
         var categoryIds = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -268,7 +285,7 @@ sealed class LibraryStore
         foreach (var item in items)
         {
             if (string.IsNullOrWhiteSpace(item.OrderNumber) || string.IsNullOrWhiteSpace(item.ProductNumber)) continue;
-            if (!existing.Add(DuplicateKey(item.Category, item.OrderNumber, item.ProductNumber, item.Name))) continue;
+            if (!existing.Add(matchById ? item.Id : DuplicateKey(item.Category, item.OrderNumber, item.ProductNumber, item.Name))) continue;
 
             PrepareImportedAssets(connection, transaction, item, uploadsRoot);
             var categoryId = ResolveCategoryId(connection, transaction, categoryIds, item.Category);
@@ -280,6 +297,10 @@ sealed class LibraryStore
         transaction.Commit();
         return (added, items.Count - added);
     }
+
+    #endregion
+
+    #region Read operations
 
     public LibraryData Load()
     {
@@ -299,10 +320,14 @@ sealed class LibraryStore
         }.ToString();
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
-        return ReadLibrary(connection);
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA trusted_schema = OFF;";
+        pragma.ExecuteNonQuery();
+        pragma.CommandText = "SELECT count(*) FROM pragma_table_info('items') WHERE name = 'unit_price';";
+        return ReadLibrary(connection, Convert.ToInt64(pragma.ExecuteScalar()) != 0);
     }
 
-    private static LibraryData ReadLibrary(SqliteConnection connection)
+    private static LibraryData ReadLibrary(SqliteConnection connection, bool hasUnitPrice = true)
     {
         var data = new LibraryData();
 
@@ -320,8 +345,8 @@ sealed class LibraryStore
         }
         using (var items = connection.CreateCommand())
         {
-            items.CommandText = """
-                SELECT i.id, c.name, o.number, i.product_number, i.name, i.notes, i.dimensions, i.source_path, i.unit_price
+            items.CommandText = $"""
+                SELECT i.id, c.name, o.number, i.product_number, i.name, i.notes, i.dimensions, i.source_path, {(hasUnitPrice ? "i.unit_price" : "0")}
                 FROM items i
                 JOIN categories c ON c.id = i.category_id
                 JOIN orders o ON o.id = i.order_id
@@ -425,6 +450,10 @@ sealed class LibraryStore
         return found is null ? null : new OrderReference { Number = found.Value.Number, ParkName = found.Value.ParkName };
     }
 
+    #endregion
+
+    #region Item operations
+
     public string AddItem(Item item)
     {
         if (string.IsNullOrWhiteSpace(item.Id)) item.Id = Guid.NewGuid().ToString("N");
@@ -493,6 +522,10 @@ sealed class LibraryStore
         using var connection = Open();
         return ItemExists(connection, null, id);
     }
+
+    #endregion
+
+    #region Category and order operations
 
     public void AddCategory(string name)
     {
@@ -642,6 +675,10 @@ sealed class LibraryStore
         return current is null ? 0 : CountItemsForOrder(connection, null, current.Value.Id);
     }
 
+    #endregion
+
+    #region Asset operations
+
     // Adds an asset. When replaceKind is set, all assets of that kind are removed in
     // the same transaction, so a single-file slot can never briefly hold two files.
     // Returns the stored names that were removed, or null when the item is gone.
@@ -723,6 +760,10 @@ sealed class LibraryStore
         transaction.Commit();
         return stored;
     }
+
+    #endregion
+
+    #region Shared SQL and import helpers
 
     private static void ClearTables(SqliteConnection connection, SqliteTransaction transaction)
     {
@@ -960,20 +1001,18 @@ sealed class LibraryStore
     }
 
     private static int CountItemsForCategory(SqliteConnection connection, SqliteTransaction? transaction, long categoryId)
-    {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT COUNT(*) FROM items WHERE category_id = $id;";
-        command.Parameters.AddWithValue("$id", categoryId);
-        return Convert.ToInt32(command.ExecuteScalar());
-    }
+        => CountItemsForReference(connection, transaction, "category_id", categoryId);
 
     private static int CountItemsForOrder(SqliteConnection connection, SqliteTransaction? transaction, long orderId)
+        => CountItemsForReference(connection, transaction, "order_id", orderId);
+
+    // The table and column are fixed by these two private call sites; only the id is data.
+    private static int CountItemsForReference(SqliteConnection connection, SqliteTransaction? transaction, string foreignKeyColumn, long referenceId)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT COUNT(*) FROM items WHERE order_id = $id;";
-        command.Parameters.AddWithValue("$id", orderId);
+        command.CommandText = $"SELECT COUNT(*) FROM items WHERE {foreignKeyColumn} = $id;";
+        command.Parameters.AddWithValue("$id", referenceId);
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
@@ -987,4 +1026,6 @@ sealed class LibraryStore
         if (itemId.Length > 0) command.Parameters.AddWithValue("$item", itemId);
         return Convert.ToInt32(command.ExecuteScalar());
     }
+
+    #endregion
 }

@@ -4,6 +4,11 @@
 
 record PinRequest(string Pin);
 record LoginRequest(string Username, string Password);
+record UserManagementInput(string? Username, string? Password, string? ConfirmPassword);
+record CleanupConfirmation(IReadOnlyList<CleanupFile>? Files);
+record CleanupFile(string? Name, long Size);
+record BackupTaskInput(string? Action, string? Time);
+record GitHubActionInput(string? Action, string? Message, bool ConfirmCommit, bool ConfirmPush, IReadOnlyList<string>? Files);
 record CategoryRequest(string Category);
 record ItemInput(string Category, string OrderNumber, string ProductNumber, string Name, string Notes, string Dimensions, string SourcePath, decimal? UnitPriceRubles);
 record OrderInput(string Number, string Name);
